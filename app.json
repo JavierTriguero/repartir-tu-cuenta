@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Repartir la cuenta",
+    "slug": "repartir-cuenta",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.javiertriguero.repartircuenta",
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "es",
+        "CFBundleLocalizations": [
+          "es"
+        ]
+      },
+      "deploymentTarget": "16.0"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#6a1a33",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.javiertriguero.repartircuenta"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Repartir la cuenta usa la cámara para hacer una foto al ticket y leer los productos y precios. La foto se procesa en tu iPhone y no se envía a ningún sitio.",
+          "photosPermission": "Repartir la cuenta accede a tus fotos para leer un ticket que ya hayas fotografiado. La imagen se procesa en tu iPhone y no se envía a ningún sitio.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "backgroundColor": "#6a1a33"
+  }
+}
