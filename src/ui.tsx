@@ -322,6 +322,14 @@ export function makeStyles(C: Palette) {
     detailTxt: { fontSize: 13, lineHeight: 18, color: C.mute, marginTop: 2 },
     sheetBtns: { flexDirection: 'row', gap: 8, marginTop: 12 },
 
+    // Pantalla de cobro (se enseña al camarero)
+    payRowBig: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 84, padding: 14, borderRadius: 20, backgroundColor: C.card, boxShadow: C.shadow },
+    payRowDone: { backgroundColor: C.okSoft },
+    payNameBig: { fontSize: 22, fontWeight: '800', color: C.ink },
+    payAmtBig: { fontSize: 34, fontWeight: '800', color: C.ink, letterSpacing: -0.5 },
+    payDoneTxt: { textDecorationLine: 'line-through', opacity: 0.55 },
+    paySub: { fontSize: 13, color: C.mute, marginTop: 2 },
+
     btn: { minHeight: 48, paddingHorizontal: 18, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
     btnTxt: { fontSize: 15, fontWeight: '700', color: '#fff' },
   });

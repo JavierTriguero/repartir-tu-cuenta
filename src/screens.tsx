@@ -308,6 +308,7 @@ export function Sheet(p: {
   onToggle: () => void;
   onShare: () => void;
   onCopy: () => void;
+  onPay: () => void;
   copied: boolean;
   bottomInset: number;
   maxHeight: number;
@@ -320,6 +321,8 @@ export function Sheet(p: {
   const maxTotal = Math.max(1, ...result.rows.map((r) => r.total));
   const detail = (id: string, tip: number) => {
     const me = id === bill.payer;
+    const row = result.rows.find((x) => x.id === id);
+    if (row && row.gift < 0) return 'Invitado 🎉';
     let txt: string;
     if (bill.mode === 'equal') txt = 'Parte igual de la cuenta';
     else {
@@ -327,6 +330,8 @@ export function Sheet(p: {
       txt = names.length ? names.join(', ') : 'No ha tomado nada';
     }
     if (tip) txt += ` · ${eur(tip)} de propina`;
+    if (row && row.gift > 0) txt += ` · ${eur(row.gift)} de invitación`;
+    if (row && row.adj && !me) txt += ` · redondeo ${row.adj > 0 ? '+' : '-'}${eur(Math.abs(row.adj))}`;
     if (me) txt = `Pagó ${eur(result.total)} · recupera ${eur(owed)}\n` + txt;
     return txt;
   };
@@ -393,7 +398,80 @@ export function Sheet(p: {
         ) : (
           <Btn label="Ver detalle" kind="soft" disabled={!result.sub} onPress={p.onToggle} />
         )}
+        <Btn label="Cobrar" kind="soft" disabled={!result.sub} onPress={p.onPay} />
         <Btn label="Enviar al grupo" kind="primary" grow disabled={!result.sub} onPress={p.onShare} />
+      </View>
+    </View>
+  );
+}
+
+
+/* ---------- Cobrar: totales grandes por persona, para enseñar al camarero ---------- */
+
+export function PayScreen(p: {
+  insets: Insets;
+  bill: Bill;
+  result: Result;
+  color: (id: string) => string;
+  onTogglePaid: (id: string) => void;
+  onRequest: (id: string) => void;
+  onBack: () => void;
+}) {
+  const { s, C } = useT();
+  const { bill, result } = p;
+  const rows = result.rows.filter((r) => r.total > 0);
+  const pending = rows.filter((r) => !bill.paid.includes(r.id));
+  const left = pending.reduce((a, r) => a + r.total, 0);
+  const guests = result.rows.filter((r) => r.total === 0 && bill.guests.includes(r.id));
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: p.insets.bottom + 100 }}>
+        <TopBar title="Cobrar" onBack={p.onBack} insets={p.insets} />
+        <FadeIn style={[s.body, { gap: 12 }]}>
+          <Text style={s.hint}>
+            Enséñale esta pantalla al camarero para pagar uno a uno. Toca a cada persona cuando haya pagado. Si pagó uno solo, usa «Pedir Bizum».
+          </Text>
+          {rows.map((r) => {
+            const done = bill.paid.includes(r.id);
+            const name = personName(bill, r.id);
+            const isPayer = r.id === bill.payer;
+            return (
+              <View key={r.id} style={[s.payRowBig, done && s.payRowDone]}>
+                <Tap
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56 }}
+                  scaleTo={0.98}
+                  onPress={() => p.onTogglePaid(r.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${name}, ${eur(r.total)}. ${done ? 'Pagado. Toca para desmarcar.' : 'Toca para marcar como pagado.'}`}
+                  accessibilityState={{ selected: done }}
+                >
+                  <Avatar name={name} color={p.color(r.id)} size={44} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.payNameBig, done && s.payDoneTxt]} numberOfLines={1}>
+                      {name}
+                    </Text>
+                    <Text style={s.paySub}>{done ? '✓ Pagado' : isPayer ? 'Puso la tarjeta' : 'Pendiente'}</Text>
+                  </View>
+                  <Text style={[s.payAmtBig, done && s.payDoneTxt]}>{eur(r.total)}</Text>
+                </Tap>
+                {!isPayer && !done && (
+                  <Tap style={s.payBtn} scaleTo={0.92} onPress={() => p.onRequest(r.id)} accessibilityRole="button" accessibilityLabel={`Pedir Bizum a ${name}`}>
+                    <Text style={[s.payTxt, { color: C.softTxt }]}>Pedir Bizum</Text>
+                  </Tap>
+                )}
+              </View>
+            );
+          })}
+          {guests.length > 0 && <Text style={s.hint}>Invitados: {guests.map((g) => personName(bill, g.id)).join(', ')} 🎉</Text>}
+          {rows.length > 0 && pending.length === 0 ? (
+            <Banner kind="ok">✓ Todo cobrado</Banner>
+          ) : (
+            <Banner kind="warn">{`Falta por pagar: ${eur(left)}`}</Banner>
+          )}
+        </FadeIn>
+      </ScrollView>
+      <View style={[s.footer, { paddingBottom: p.insets.bottom + 16 }]}>
+        <Btn label="Listo" kind="dark" big onPress={p.onBack} />
       </View>
     </View>
   );

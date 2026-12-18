@@ -17,16 +17,25 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { type Bill, blankBill, calc, cents, consumers, eur, num, personName, sampleBill, sc, summary, toField, uid } from './src/split';
+import { type Bill, blankBill, calc, cents, consumers, eur, num, personName, personRequest, type Round, sampleBill, sc, summary, toField, uid } from './src/split';
 import { isOcrAvailable, pickReceipt, readReceipt } from './src/scan';
 import { parseReceipt, type ParsedReceipt } from './src/receiptParser';
 import { AVATAR, DARK, LIGHT } from './src/theme';
 import { FadeIn, isMotionReduced, ScrollRevealProvider, Tap } from './src/anim';
 import { Avatar, Banner, Chip, HeaderBtn, IconBtn, IconX, makeStyles, Section, Seg, type Theme, ThemeCtx, type ThemePref, ThemeSwitch, useT } from './src/ui';
-import { type Pending, PasteScreen, PersonAssign, ReviewScreen, Sheet, StartScreen } from './src/screens';
+import { type Pending, PasteScreen, PayScreen, PersonAssign, ReviewScreen, Sheet, StartScreen } from './src/screens';
 
 const KEY = 'repartir-cuenta-v1';
 const THEME_KEY = 'repartir-cuenta-tema';
+const GROUPS_KEY = 'repartir-cuenta-grupos';
+const ROUNDS: { v: Round; label: string }[] = [
+  { v: 0, label: 'Exacto' },
+  { v: 50, label: 'A 0,50 €' },
+  { v: 100, label: 'A 1 €' },
+];
+
+/** Grupo guardado: los de siempre, para que la segunda salida empiece en segundos. */
+type Group = { id: string; name: string; people: string[] };
 const TIPS = [0, 5, 10];
 
 export default function App() {
@@ -67,7 +76,7 @@ export default function App() {
   );
 }
 
-type Screen = 'start' | 'paste' | 'review' | 'bill';
+type Screen = 'start' | 'paste' | 'review' | 'bill' | 'pay';
 
 /** Confirmación que también funciona en la versión web (Alert no hace nada allí). */
 function confirm(title: string, msg: string, okLabel: string, onOk: () => void) {
@@ -122,6 +131,7 @@ function Main() {
   const [note, setNote] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [tipOther, setTipOther] = useState(false);
+  const [groups, setGroups] = useState<Group[]>([]);
 
   const history = useRef<Bill[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -157,6 +167,19 @@ function Main() {
     const t = setTimeout(() => AsyncStorage.setItem(KEY, JSON.stringify(bill)).catch(() => {}), 300);
     return () => clearTimeout(t);
   }, [bill, loaded]);
+
+  useEffect(() => {
+    AsyncStorage.getItem(GROUPS_KEY)
+      .then((raw) => {
+        const g = raw ? (JSON.parse(raw) as Group[]) : [];
+        if (Array.isArray(g)) setGroups(g.filter((x) => x && Array.isArray(x.people)));
+      })
+      .catch(() => {});
+  }, []);
+  const saveGroups = (next: Group[]) => {
+    setGroups(next);
+    AsyncStorage.setItem(GROUPS_KEY, JSON.stringify(next)).catch(() => {});
+  };
 
   // La persona elegida en «por persona» tiene que existir
   useEffect(() => {
@@ -292,6 +315,8 @@ function Main() {
         ...b,
         people,
         payer: b.payer === id ? people[0].id : b.payer,
+        guests: b.guests.filter((g) => g !== id),
+        paid: b.paid.filter((g) => g !== id),
         items: b.items.map((it) => ({ ...it, who: it.who.filter((w) => w !== id) })),
       };
     });
@@ -313,7 +338,13 @@ function Main() {
         }
       }
       const ids = people.map((x) => x.id);
-      return { ...b, people, items: b.items.map((it) => ({ ...it, who: it.who.filter((w) => ids.includes(w)) })) };
+      return {
+        ...b,
+        people,
+        guests: b.guests.filter((g) => ids.includes(g)),
+        paid: b.paid.filter((g) => ids.includes(g)),
+        items: b.items.map((it) => ({ ...it, who: it.who.filter((w) => ids.includes(w)) })),
+      };
     });
 
   /** «Por persona»: marca o desmarca un plato para la persona elegida. */
@@ -331,6 +362,52 @@ function Main() {
     Haptics.selectionAsync().catch(() => {});
     act((b) => ({ ...b, items: b.items.map((x) => (x.id === itemId ? { ...x, who: next.length === b.people.length ? [] : next } : x)) }));
   };
+
+  /** Invitar: su parte la reparte el resto (hace falta al menos otra persona que no sea invitada). */
+  const toggleGuest = (id: string) => {
+    const isGuest = bill.guests.includes(id);
+    if (!isGuest && bill.guests.length + 1 >= bill.people.length) {
+      setNote('Tiene que quedar alguien que pague: no se puede invitar a todos.');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      return;
+    }
+    setNote('');
+    Haptics.selectionAsync().catch(() => {});
+    act((b) => ({ ...b, guests: isGuest ? b.guests.filter((g) => g !== id) : [...b.guests, id] }));
+  };
+
+  const togglePaid = (id: string) => {
+    Haptics.selectionAsync().catch(() => {});
+    act((b) => ({ ...b, paid: b.paid.includes(id) ? b.paid.filter((g) => g !== id) : [...b.paid, id] }));
+  };
+
+  /** Un mensaje por persona, listo para WhatsApp/Mensajes (la app no mueve dinero). */
+  const requestBizum = async (id: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      await Share.share({ message: personRequest(bill, id) });
+    } catch {}
+  };
+
+  /* Grupos guardados */
+  const namedPeople = bill.people.map((p) => p.name.trim()).filter(Boolean);
+  const groupKey = (names: string[]) => names.join('|').toLowerCase();
+  const canSaveGroup = namedPeople.length >= 2 && !groups.some((g) => groupKey(g.people) === groupKey(namedPeople));
+  const saveGroup = () => {
+    if (!canSaveGroup) return;
+    const label = namedPeople.length > 3 ? `${namedPeople.slice(0, 3).join(', ')}…` : namedPeople.join(', ');
+    saveGroups([{ id: uid(), name: label, people: namedPeople }, ...groups].slice(0, 8));
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  };
+  const loadGroup = (g: Group) => {
+    Haptics.selectionAsync().catch(() => {});
+    act((b) => {
+      const people = g.people.map((name) => ({ id: uid(), name }));
+      return { ...b, people, payer: people[0].id, guests: [], paid: [], items: b.items.map((it) => ({ ...it, who: [] })) };
+    });
+    setNote('');
+  };
+  const removeGroup = (g: Group) => confirm('¿Quitar este grupo?', g.name, 'Quitar', () => saveGroups(groups.filter((x) => x.id !== g.id)));
 
   const shareSummary = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -353,7 +430,7 @@ function Main() {
 
   if (!loaded) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
 
-  const lightTop = screen === 'paste' || screen === 'review';
+  const lightTop = screen === 'paste' || screen === 'review' || screen === 'pay';
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar style={lightTop && !dark ? 'dark' : 'light'} />
@@ -427,6 +504,12 @@ function Main() {
             onNext={applyPending}
             onBack={() => go('start')}
           />
+        </FadeIn>
+      )}
+
+      {screen === 'pay' && (
+        <FadeIn key="pay" style={{ flex: 1 }} from={0}>
+          <PayScreen insets={insets} bill={bill} result={result} color={color} onTogglePaid={togglePaid} onRequest={requestBizum} onBack={() => go('bill')} />
         </FadeIn>
       )}
 
@@ -587,6 +670,20 @@ function Main() {
                       <Tap style={[s.addBtn, !newPerson.trim() && { opacity: 0.4 }]} onPress={addPerson} accessibilityRole="button" accessibilityLabel="Añadir persona">
                         <Text style={s.addBtnTxt}>＋</Text>
                       </Tap>
+                    </View>
+                  )}
+                  {bill.mode === 'items' && (groups.length > 0 || canSaveGroup) && (
+                    <View style={{ marginTop: 12 }}>
+                      <Text style={s.label}>Tus grupos</Text>
+                      <View style={s.chips}>
+                        {groups.map((g) => (
+                          <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <Chip label={g.name} on={false} onPress={() => loadGroup(g)} />
+                            <IconX label={`Quitar el grupo ${g.name}`} onPress={() => removeGroup(g)} />
+                          </View>
+                        ))}
+                        {canSaveGroup && <Chip label="＋ Guardar este grupo" on={false} onPress={saveGroup} />}
+                      </View>
                     </View>
                   )}
                 </Section>
@@ -761,6 +858,27 @@ function Main() {
                     </FadeIn>
                   )}
                 </Section>
+
+                {/* Invitar */}
+                {bill.people.length > 2 && (
+                  <Section title="¿Invitáis a alguien?" subtitle="Su parte la reparte el resto, sin dar explicaciones" delay={200}>
+                    <View style={s.chips}>
+                      {bill.people.map((p) => (
+                        <Chip key={p.id} label={`${bill.guests.includes(p.id) ? '🎉 ' : ''}${personName(bill, p.id)}`} color={color(p.id)} on={bill.guests.includes(p.id)} onPress={() => toggleGuest(p.id)} />
+                      ))}
+                    </View>
+                    {note ? <Banner kind="warn">{note}</Banner> : null}
+                  </Section>
+                )}
+
+                {/* Redondeo */}
+                <Section title="Redondeo" subtitle="Para pedir Bizums sin céntimos; quien pagó compensa la diferencia" delay={240}>
+                  <View style={s.tipRow}>
+                    {ROUNDS.map((o) => (
+                      <Chip key={o.v} label={o.label} on={bill.round === o.v} onPress={() => act((b) => ({ ...b, round: o.v }))} />
+                    ))}
+                  </View>
+                </Section>
               </View>
             </ScrollRevealProvider>
           </ScrollView>
@@ -778,6 +896,7 @@ function Main() {
               }}
               onShare={shareSummary}
               onCopy={copySummary}
+              onPay={() => go('pay')}
               copied={copied}
               bottomInset={insets.bottom}
               maxHeight={Math.round(winH * 0.78)}

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseReceipt, rowsFromBoxes, cleanName } from '../src/receiptParser';
-import { calc, sampleBill, num, eur, summary, blankBill, uid } from '../src/split';
+import { calc, sampleBill, num, eur, summary, blankBill, uid, personRequest, roundTo } from '../src/split';
 
 const sum = (xs: { amount: number }[]) => Math.round(xs.reduce((a, x) => a + x.amount, 0) * 100) / 100;
 
@@ -118,3 +118,39 @@ test('num y eur', () => {
   assert.equal(eur(-363), '-3,63 €');
 });
 
+
+test('redondeo: cada uno a 0,50 € y quien pagó absorbe la diferencia', () => {
+  const b = sampleBill();
+  const exact = calc(b);
+  b.round = 50;
+  const r = calc(b);
+  assert.equal(r.total, exact.total);
+  assert.equal(r.rows.reduce((a, x) => a + x.total, 0), r.total); // la suma sigue cuadrando
+  r.rows.filter((x) => x.id !== b.payer).forEach((x) => assert.equal(x.total % 50, 0));
+  assert.equal(roundTo(1234, 100), 1200);
+  assert.equal(roundTo(1250, 100), 1300);
+});
+
+test('invitar: la parte del invitado la reparte el resto', () => {
+  const b = blankBill();
+  b.people = ['A', 'B', 'C', 'D'].map((name) => ({ id: uid(), name }));
+  b.payer = b.people[0].id;
+  b.mode = 'equal';
+  b.total = '40';
+  b.guests = [b.people[3].id];
+  const r = calc(b);
+  assert.equal(r.rows.find((x) => x.id === b.people[3].id)!.total, 0);
+  assert.deepEqual(r.rows.slice(0, 3).map((x) => x.total).sort(), [1333, 1333, 1334]);
+  assert.equal(r.rows.reduce((a, x) => a + x.total, 0), r.total);
+  assert.equal(r.total, 4000);
+});
+
+test('quien ya pagó sale de la lista de deudas y hay mensaje por persona', () => {
+  const b = sampleBill();
+  const lucia = b.people[1].id;
+  b.paid = [lucia];
+  const txt = summary(b);
+  assert.doesNotMatch(txt, /Lucía le debe/);
+  assert.match(txt, /Ya han pagado: Lucía/);
+  assert.match(personRequest(b, b.people[2].id), /Hola Marcos, lo tuyo de «Cena del viernes» son .* ¿Me haces un Bizum\?/);
+});

@@ -3,6 +3,8 @@
 export type Person = { id: string; name: string };
 export type Item = { id: string; name: string; price: string; who: string[] };
 export type Mode = 'items' | 'equal';
+/** Redondeo de lo que pone cada uno, en céntimos: 0 = exacto, 50 = a 0,50 €, 100 = a 1 €. */
+export type Round = 0 | 50 | 100;
 
 export type Bill = {
   title: string;
@@ -14,9 +16,13 @@ export type Bill = {
   items: Item[];
   ticketTotal: string; // total impreso en el ticket escaneado (para comprobar)
   sample: boolean;
+  round: Round; // redondeo amable para pedir Bizums sin céntimos
+  guests: string[]; // invitados: su parte la reparte el resto
+  paid: string[]; // quién ya ha pagado su parte
 };
 
-export type Row = { id: string; base: number; tip: number; total: number };
+/** base + tip es lo suyo; gift = invitaciones (negativo si le invitan, positivo si invita); adj = redondeo. */
+export type Row = { id: string; base: number; tip: number; gift: number; adj: number; total: number };
 export type Result = { sub: number; tipC: number; total: number; rows: Row[] };
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -106,15 +112,49 @@ export function calc(bill: Bill): Result {
       .sort((a, b) => b[1] - a[1]);
     for (let j = 0; j < rest && fr.length; j++) tip[fr[j % fr.length][0]]++;
   }
+  const total = sub + tipC;
+
+  // Invitar: la parte de cada invitado la reparte el resto a partes iguales.
+  const gift: Record<string, number> = Object.fromEntries(ids.map((i) => [i, 0]));
+  const guests = bill.guests.filter((g) => ids.includes(g));
+  const hosts = ids.filter((i) => !guests.includes(i));
+  if (guests.length && hosts.length) {
+    let pool = 0;
+    guests.forEach((g) => {
+      const own = base[g] + tip[g];
+      gift[g] = -own;
+      pool += own;
+    });
+    share(gift, pool, hosts, 0);
+  }
+
+  // Redondeo: lo redondean todos menos quien pagó, que absorbe la diferencia para que la suma cuadre.
+  const adj: Record<string, number> = Object.fromEntries(ids.map((i) => [i, 0]));
+  if (bill.round && ids.includes(bill.payer)) {
+    let diff = 0;
+    ids.forEach((i) => {
+      const t = base[i] + tip[i] + gift[i];
+      if (i === bill.payer || t <= 0) return;
+      adj[i] = roundTo(t, bill.round) - t;
+      diff += adj[i];
+    });
+    const payerTotal = base[bill.payer] + tip[bill.payer] + gift[bill.payer] - diff;
+    if (payerTotal >= 0) adj[bill.payer] = -diff;
+    else ids.forEach((i) => (adj[i] = 0)); // sin margen: mejor exacto que descuadrado
+  }
+
   return {
     sub,
     tipC,
-    total: sub + tipC,
-    rows: ids.map((i) => ({ id: i, base: base[i], tip: tip[i], total: base[i] + tip[i] })),
+    total,
+    rows: ids.map((i) => ({ id: i, base: base[i], tip: tip[i], gift: gift[i], adj: adj[i], total: base[i] + tip[i] + gift[i] + adj[i] })),
   };
 }
 
-/** Texto para mandar al grupo. */
+/** Redondea al múltiplo más cercano (50 → a 0,50 €; 100 → a 1 €). */
+export const roundTo = (c: number, step: number) => (step > 0 ? Math.round(c / step) * step : c);
+
+/** Texto para mandar al grupo. Tono de grupo, no de factura. */
 export function summary(bill: Bill): string {
   const r = calc(bill);
   const payer = personName(bill, bill.payer);
@@ -123,12 +163,25 @@ export function summary(bill: Bill): string {
     `Pagó ${payer}.`,
     '',
   ];
-  r.rows
-    .filter((x) => x.id !== bill.payer && x.total)
-    .forEach((x) => out.push(`${personName(bill, x.id)} le debe ${eur(x.total)} a ${payer}`));
+  const owing = r.rows.filter((x) => x.id !== bill.payer && x.total && !bill.paid.includes(x.id));
+  owing.forEach((x) => out.push(`${personName(bill, x.id)} le debe ${eur(x.total)} a ${payer}`));
+  const done = r.rows.filter((x) => x.id !== bill.payer && x.total && bill.paid.includes(x.id));
+  if (done.length) out.push('', `Ya han pagado: ${done.map((x) => personName(bill, x.id)).join(', ')} ✓`);
+  const guests = bill.guests.filter((g) => bill.people.some((p) => p.id === g));
+  if (guests.length) out.push('', `Invitado${guests.length > 1 ? 's' : ''}: ${guests.map((g) => personName(bill, g)).join(', ')} 🎉`);
   const own = r.rows.find((x) => x.id === bill.payer)?.total ?? 0;
   out.push('', `${payer} pone ${eur(own)} de lo suyo.`);
+  if (owing.length) out.push(`Cada uno, un Bizum a ${payer} y listo 🙌`);
   return out.join('\n');
+}
+
+/** Mensaje individual para pedirle a una persona su parte (se manda por WhatsApp/Mensajes; no mueve dinero). */
+export function personRequest(bill: Bill, id: string): string {
+  const r = calc(bill);
+  const row = r.rows.find((x) => x.id === id);
+  const payer = personName(bill, bill.payer);
+  const amount = eur(row?.total ?? 0);
+  return `Hola ${personName(bill, id)}, lo tuyo de «${bill.title || 'la cuenta'}» son ${amount}. ¿Me haces un Bizum? 🙏 ${payer}`;
 }
 
 export function sampleBill(): Bill {
@@ -142,6 +195,9 @@ export function sampleBill(): Bill {
     tip: '5',
     ticketTotal: '',
     sample: true,
+    round: 0,
+    guests: [],
+    paid: [],
     items: [
       { id: uid(), name: 'Croquetas caseras', price: '9,50', who: [] },
       { id: uid(), name: 'Pizza margarita', price: '12,90', who: [p[0].id, p[2].id] },
@@ -167,6 +223,9 @@ export function blankBill(): Bill {
     tip: '0',
     ticketTotal: '',
     sample: false,
+    round: 0,
+    guests: [],
+    paid: [],
     items: [],
   };
 }

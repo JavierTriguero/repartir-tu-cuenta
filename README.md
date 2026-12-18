@@ -7,6 +7,10 @@ App de iPhone para repartir una cuenta cuando paga una sola persona. Apuntas qui
 - Todo en céntimos: la suma de lo que pone cada uno cuadra exactamente con el total.
 - Comprueba que lo leído cuadra con el **TOTAL impreso** en el ticket.
 - **Enviar al grupo** con el menú de compartir de iOS (WhatsApp, Telegram…) o copiar el texto.
+- **Cobrar** (cada uno paga lo suyo): pantalla con el total de cada persona en grande para enseñársela al camarero; se marca quién ya ha pagado.
+- **Pedir Bizum** por persona: mensaje individual listo para WhatsApp/Mensajes (la app no mueve dinero).
+- **Redondeo** a 0,50 € o 1 € e **invitar** a alguien (su parte la reparte el resto); quien pagó compensa para que la suma cuadre.
+- **Grupos guardados**: los de siempre, para empezar la siguiente cuenta en segundos.
 - Deshacer, cuenta nueva y guardado automático en el móvil.
 
 ## Estructura
